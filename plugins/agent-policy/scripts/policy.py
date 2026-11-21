@@ -167,6 +167,9 @@ def matches(rule: dict, ctx: dict, root: Path) -> bool:
     when = rule.get("when", {})
     if rule_event(rule) != ctx["event"]:
         return False
+    # 排除名单：命中任一模式就当这条规则不适用（例如"删构建产物"不该按"删源码"处理）
+    if when.get("except") and any(re.search(p, ctx["command"]) for p in _as_list(when["except"])):
+        return False
     if when.get("tool") and not _glob_any(ctx["tool"], when["tool"]):
         return False
     if when.get("server") and not _glob_any(ctx.get("server", ""), when["server"]):
@@ -251,6 +254,10 @@ def apply_decision_layer(
     - 任何失败都保持原判定（fail-open），但把失败写进 stderr 与决策日志。
     """
     if action != "ask":
+        return action, reason
+
+    # 调试/审计用：把决策层关掉，只看规则层的判定（AGENT_POLICY_NO_DECISION=1）
+    if os.environ.get("AGENT_POLICY_NO_DECISION"):
         return action, reason
 
     cfg, errors, warnings = decision.load_config(raw_policy or {}, root)

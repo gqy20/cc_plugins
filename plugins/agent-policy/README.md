@@ -15,13 +15,33 @@
 2. `/policy init` 生成 `agent-policy.toml`；
 3. 按需追加规则，然后 `/policy check --strict`、`/policy test`。
 
-插件自带 `presets/recommended.toml`，默认开启三条硬规则：
+插件自带两个预设：
+
+**`recommended`（默认开启，"绝不允许"）**
 
 | 规则 | 行为 |
 |---|---|
 | `no-secrets-access` | 读 `secrets/`、`.env` 一律 deny |
 | `no-write-outside-workspace` | Write/Edit 越出项目目录一律 deny |
-| `ask-destructive-shell` | `rm -rf /`、`mkfs`、`dd of=/dev/…` 改为人工确认 |
+| `deny-catastrophic-shell` | `rm -rf /`/`~`/`/*`、`mkfs`、`dd of=/dev/`、`shred` 一律 deny |
+
+**`destructive-ops`（可选引入，"需要人判断"）**
+
+| 规则 | 行为 |
+|---|---|
+| `ask-file-delete` | 删文件/目录要确认（`rm -rf node_modules` 等构建产物除外，见 `when.except`） |
+| `ask-git-destructive` | `git clean`、`checkout .`、`reset --hard`、`push --force`、`branch -D` 要确认 |
+| `ask-dangerous-permission` | `chmod 777`、`chown -R` 要确认 |
+| `ask-remote-exec` | `curl … \| sh`、`wget … \| python` 要确认 |
+| `ask-destructive-tool` | `find -delete`、`shutil.rmtree`、`os.remove`、`truncate -s`、`dd if=` 要确认 |
+| `ask-write-outside-workspace` | `mv`/`cp`/`rsync`/`tee` 到工作区外要确认 |
+| `ask-mcp-delete` | MCP 侧的删除类工具要确认 |
+
+引入方式：
+
+```toml
+extends = ["recommended", "destructive-ops"]
+```
 
 ### 不装插件
 
@@ -60,8 +80,9 @@ then = { run = "python3 scripts/check_tables.py docs", fail = "closed", timeout 
 | `when.event` | `pre` / `post` / `stop` |
 | `when.tool` | 工具名，支持 glob（`Bash`、`Edit`、`mcp__*`） |
 | `when.server` | MCP server 名，支持 glob（`notion`、`plugin_Notion_notion`）；从工具名 `mcp__<server>__<tool>` 里解析 |
-| `when.path` | 工具参数里的文件路径，支持 glob；同时匹配相对/绝对路径 |
 | `when.command` | Bash 命令的正则（字符串或数组，任一命中） |
+| `when.except` | 排除名单（同样是命令正则）：命中任一就当这条规则不适用，例如"删构建产物"不算"删源码" |
+| `when.path` | 工具参数里的文件路径，支持 glob；同时匹配相对/绝对路径 |
 | `builtin` | 内置判定：`outside_workspace` |
 | `then.action` | `deny` / `ask` / `allow` / `run`；只写 `then.run` 时视为 `run` |
 | `then.run` | `post`/`stop` 执行的 shell 命令（cwd = 项目根） |
@@ -180,5 +201,8 @@ expect = "deny"     # 也可以是 ask / allow / match / pass
 ## 已知边界
 
 - `export`（导出到 Cursor / Copilot / Gemini / Kiro）尚未实现；
+- 事件层靠**正则匹配命令字符串**，理论上可被绕过（`python -c "import shutil; shutil.rmtree('src')"` 之类）；
+  因此"绝不允许"的那几条必须同时写进 `permissions.deny`（准入层，唯一不可绕过的层），
+  用 `python3 scripts/audit_policy_coverage.py` 体检当前覆盖度；
 - 只覆盖 Claude Code 的钩子协议，其他宿主要靠导出器或各自的策略引擎；
 - `run` 使用 `shell=True`，规则文件属于受信任配置，不要从不可信来源加载。

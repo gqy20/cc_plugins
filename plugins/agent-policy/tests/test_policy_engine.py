@@ -68,6 +68,33 @@ class PolicyEngineTest(unittest.TestCase):
         action, reason = policy.decide(rules, self.ctx(tool_name="Bash"), self.root)
         self.assertEqual((action, reason), ("deny", "no"))
 
+    def test_except_list_excludes_matching_commands(self) -> None:
+        """排除名单：命中任一模式就当这条规则不适用（删构建产物 ≠ 删源码）。"""
+        rule = {
+            "id": "ask-delete",
+            "when": {
+                "event": "pre",
+                "tool": "Bash",
+                "command": [r"\brm\s+"],
+                "except": [r"node_modules"],
+            },
+            "then": {"action": "ask"},
+        }
+        self.assertTrue(
+            policy.matches(
+                rule,
+                self.ctx(tool_name="Bash", tool_input={"command": "rm -f src/app.py"}),
+                self.root,
+            )
+        )
+        self.assertFalse(
+            policy.matches(
+                rule,
+                self.ctx(tool_name="Bash", tool_input={"command": "rm -rf node_modules"}),
+                self.root,
+            )
+        )
+
     def test_mcp_server_extracted_from_tool_name(self) -> None:
         self.assertEqual(policy.mcp_server("mcp__notion__API-post-page"), "notion")
         self.assertEqual(

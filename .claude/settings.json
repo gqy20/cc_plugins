@@ -20,6 +20,9 @@
     ],
     "deny": [
       "Bash(sudo:*)",
+      "Bash(mkfs:*)",
+      "Bash(shred:*)",
+      "Bash(dd if=/dev/* of=/dev/*)",
       "Read(*/secrets/*)",
       "Edit(.env*)"
     ],

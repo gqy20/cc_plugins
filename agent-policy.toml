@@ -2,7 +2,7 @@
 # 引擎与字段说明见 plugins/agent-policy/README.md。
 
 version = 1
-extends = ["recommended"]
+extends = ["recommended", "destructive-ops"]
 
 # 决策层：规则判 ask 时，问模型"这次是不是真的需要打断用户"。
 # 只收紧不放宽 —— deny 权永远在规则层；downgrade 关闭时模型也不能把 ask 降级。

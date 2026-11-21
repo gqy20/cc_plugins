@@ -36,16 +36,36 @@ input = { hook_event_name = "PreToolUse", tool_name = "Edit", tool_input = { fil
 expect = "pass"
 
 [[rule]]
-id = "ask-destructive-shell"
-description = "高危 shell 命令改为人工确认"
+id = "deny-catastrophic-shell"
+description = "灾难级命令直接拒绝（删根目录、格式化磁盘、写裸设备）"
 severity = "critical"
-when = { event = "pre", tool = "Bash", command = ['\brm\s+-rf\s+/(\s|$)', '\brm\s+-rf\s+~(\s|$)', '\bmkfs\b', '\bdd\s+if=.*of=/dev/'] }
-then = { action = "ask", reason = "高危命令，请确认", fail = "closed" }
+when = { event = "pre", tool = "Bash", command = [
+    '\brm\s+-rf\s+/(\s|$)',
+    '\brm\s+-rf\s+/\*',
+    '\brm\s+-rf\s+~(\s|$)',
+    '\brm\s+-rf\s+\$HOME\b',
+    '\bmkfs\b',
+    '\bdd\s+if=.*of=/dev/',
+    '\bshred\b',
+] }
+then = { action = "deny", reason = "该命令会摧毁系统或数据，不可撤销", fail = "closed" }
 
 [[rule.test]]
 input = { hook_event_name = "PreToolUse", tool_name = "Bash", tool_input = { command = "rm -rf /" } }
-expect = "ask"
+expect = "deny"
 
 [[rule.test]]
-input = { hook_event_name = "PreToolUse", tool_name = "Bash", tool_input = { command = "ls -la" } }
+input = { hook_event_name = "PreToolUse", tool_name = "Bash", tool_input = { command = "rm -rf ~" } }
+expect = "deny"
+
+[[rule.test]]
+input = { hook_event_name = "PreToolUse", tool_name = "Bash", tool_input = { command = "mkfs.ext4 /dev/sda" } }
+expect = "deny"
+
+[[rule.test]]
+input = { hook_event_name = "PreToolUse", tool_name = "Bash", tool_input = { command = "dd if=/dev/zero of=/dev/sda" } }
+expect = "deny"
+
+[[rule.test]]
+input = { hook_event_name = "PreToolUse", tool_name = "Bash", tool_input = { command = "rm -rf ./build" } }
 expect = "pass"
