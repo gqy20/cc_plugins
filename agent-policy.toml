@@ -4,6 +4,21 @@
 version = 1
 extends = ["recommended"]
 
+# 决策层：规则判 ask 时，问模型"这次是不是真的需要打断用户"。
+# 只收紧不放宽 —— deny 权永远在规则层；downgrade 关闭时模型也不能把 ask 降级。
+[decision]
+enabled = true
+model = "deepseek-v4.1-flash"
+api = "anthropic"
+# base_url 留空 → 读 DECISION_BASE_URL（刻意不回退 ANTHROPIC_BASE_URL：
+# 那是 Claude Code 自己会话的端点，串过去等于把本机凭据发到第三方）
+base_url = ""
+token_env = "DECISION_API_KEY"
+timeout = 4
+max_tokens = 200
+downgrade = false
+log = ".agent-policy/decisions.jsonl"
+
 [[rule]]
 id = "docs-tables-must-stay-valid"
 description = "改 docs 后表格结构不能坏"

@@ -87,10 +87,10 @@ repos:
     hooks:
       - id: ruff
         args: [--fix, --exit-non-zero-on-fix]
-        files: ^plugins/agent-policy/.*\.py$
+        files: ^(plugins/agent-policy/.*|scripts/(bench_decision_model|sync_doc_numbers)\.py)$
         stages: [pre-commit]
       - id: ruff-format
-        files: ^plugins/agent-policy/.*\.py$
+        files: ^(plugins/agent-policy/.*|scripts/(bench_decision_model|sync_doc_numbers)\.py)$
         stages: [pre-commit]
 
   # === Policy & Rules (验证层：本地提交前就拦住，别等 CI) ===

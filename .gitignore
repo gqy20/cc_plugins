@@ -85,6 +85,8 @@ test*
 !scripts/test_hooks.py
 !plugins/agent-policy/tests/
 !plugins/agent-policy/tests/**
+# 上面两条把 tests/ 整个捞回来了，__pycache__ 要重新忽略
+plugins/agent-policy/tests/__pycache__/
 ref.md
 *.tmp
 *.bak
@@ -107,3 +109,6 @@ example
 
 # check_mcp_dependencies.py 生成的临时文件
 MCP_INSTALLATION_GUIDE.md
+
+# agent-policy 决策日志
+.agent-policy/

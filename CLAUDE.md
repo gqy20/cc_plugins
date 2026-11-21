@@ -105,6 +105,9 @@ Agent 定义工作流并调用技能与 MCP；Skill 是可复用能力模块；C
 python3 plugins/agent-policy/scripts/policy.py list|check --strict|test
 ```
 
+规则判 `ask` 时可再问一次模型"这次是不是真需要打断用户"（`agent-policy.toml` 的 `[decision]` 段，
+只收紧不放宽、fail-open，凭据走 `DECISION_API_KEY` / `DECISION_BASE_URL`，不落盘不进版本库）。
+
 `.claude/hooks/` 的 18 个脚本是**可移植参考库，本仓库不注册**。其中 `err-catcher.py`
 把 Bash 错误按模式分类成 Error Playbook（模式 → domain / severity / ID，映射表见脚本里的
 `ERROR_PATTERNS`），**需手动注册**才会写 `docs/error-playbook/`。

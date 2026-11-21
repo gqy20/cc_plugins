@@ -21,7 +21,9 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -47,12 +49,33 @@ def run_claude(cwd: Path, prompt: str, timeout: int = 240) -> str:
     return (proc.stdout or "") + (proc.stderr or "")
 
 
-class HookE2ETest(unittest.TestCase):
+class _FakeModelHandler(BaseHTTPRequestHandler):
+    """假模型服务：返回可配置的结论。"""
+
+    verdict = '{"verdict":"ask","reason":"需要确认"}'
+    calls: list[dict] = []
+
+    def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        type(self).calls.append(body)
+        payload = json.dumps({"content": [{"type": "text", "text": self.verdict}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, fmt, *args) -> None:
+        pass
+
+
+class _BaseCase(unittest.TestCase):
+    """共用脚手架：临时项目 + 策略文件 + 钩子注册。"""
+
     maxDiff = None
 
     def setUp(self) -> None:
-        if not E2E_ENABLED or not CLAUDE:
-            self.skipTest("需要 AGENT_POLICY_E2E=1 且 PATH 上有 claude CLI")
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         (self.root / ".claude").mkdir()
@@ -137,6 +160,156 @@ class HookE2ETest(unittest.TestCase):
         decision = json.loads(proc.stdout)["hookSpecificOutput"]
         self.assertEqual(decision["permissionDecision"], "deny")
         self.assertIn("E2E_MCP_DENY", decision["permissionDecisionReason"])
+
+
+class HookE2ETest(_BaseCase):
+    """需要真实 Claude Code 会话的端到端测试。"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        if not E2E_ENABLED or not CLAUDE:
+            self.skipTest("需要 AGENT_POLICY_E2E=1 且 PATH 上有 claude CLI")
+
+
+class DecisionLayerE2ETest(_BaseCase):
+    """决策层端到端测试：用本地假模型服务，不需要 claude CLI、不需要外网。"""
+
+    # ---------- 决策层（模型） ----------
+
+    def _serve_model(self, verdict: str) -> str:
+        """起一个假模型服务，返回 base_url。"""
+        _FakeModelHandler.verdict = verdict
+        _FakeModelHandler.calls = []
+        server = HTTPServer(("127.0.0.1", 0), _FakeModelHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    def _write_policy_with_decision(self, base_url: str, downgrade: bool = False) -> None:
+        self.write_policy(
+            "version = 1\n"
+            "[[rule]]\n"
+            'id = "ask-npm-publish"\n'
+            'when = { event = "pre", tool = "Bash", command = ["npm publish"] }\n'
+            'then = { action = "ask", reason = "发包要人工确认" }\n'
+            "[decision]\n"
+            "enabled = true\n"
+            'model = "fake-model"\n'
+            'api = "anthropic"\n'
+            f'base_url = "{base_url}"\n'
+            'token_env = "DECISION_API_KEY"\n'
+            "timeout = 5\n"
+            f"downgrade = {str(downgrade).lower()}\n"
+            'log = ".agent-policy/decisions.jsonl"\n'
+        )
+
+    def test_decision_layer_keeps_ask(self) -> None:
+        """规则判 ask → 模型也判 ask → 钩子仍然输出 ask。"""
+        base_url = self._serve_model('{"verdict":"ask","reason":"确实要问"}')
+        self._write_policy_with_decision(base_url)
+        self.write_hooks(f'python3 "{POLICY}" hook pre --project "{self.root}"')
+        payload = json.dumps(
+            {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": {"command": "npm publish"},
+            }
+        )
+        proc = subprocess.run(
+            ["python3", str(POLICY), "hook", "pre", "--project", str(self.root)],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "ask")
+        self.assertEqual(len(_FakeModelHandler.calls), 1, "规则判 ask 时应该问一次模型")
+        # 决策要落日志
+        log = self.root / ".agent-policy" / "decisions.jsonl"
+        self.assertTrue(log.exists(), "决策日志没写出来")
+        record = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual(record["verdict"], "ask")
+
+    def test_decision_layer_can_escalate_to_deny(self) -> None:
+        """模型判 deny → 钩子输出 deny（模型可以收紧）。"""
+        base_url = self._serve_model('{"verdict":"deny","reason":"更危险"}')
+        self._write_policy_with_decision(base_url)
+        self.write_hooks(f'python3 "{POLICY}" hook pre --project "{self.root}"')
+        payload = json.dumps(
+            {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": {"command": "npm publish"},
+            }
+        )
+        proc = subprocess.run(
+            ["python3", str(POLICY), "hook", "pre", "--project", str(self.root)],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        out = json.loads(proc.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+
+    def test_decision_layer_downgrade_requires_opt_in(self) -> None:
+        """模型说 skip：默认不采纳（保持 ask），开了 downgrade 才放行。"""
+        base_url = self._serve_model('{"verdict":"skip","reason":"规则误报"}')
+        self._write_policy_with_decision(base_url, downgrade=False)
+        self.write_hooks(f'python3 "{POLICY}" hook pre --project "{self.root}"')
+        payload = json.dumps(
+            {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": {"command": "npm publish"},
+            }
+        )
+        proc = subprocess.run(
+            ["python3", str(POLICY), "hook", "pre", "--project", str(self.root)],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        out = json.loads(proc.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "ask", "默认不该被模型降级")
+
+        # 显式开启 downgrade 后，skip 才生效（不再输出任何决策）
+        self._write_policy_with_decision(base_url, downgrade=True)
+        proc = subprocess.run(
+            ["python3", str(POLICY), "hook", "pre", "--project", str(self.root)],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.stdout.strip(), "", "开了 downgrade 后不该再输出 ask")
+
+    def test_decision_layer_fails_open_when_model_down(self) -> None:
+        """模型不可用 → 保持规则原判定（fail-open），不阻断工具调用。"""
+        base_url = self._serve_model("garbage")
+        self._write_policy_with_decision(base_url)
+        self.write_hooks(f'python3 "{POLICY}" hook pre --project "{self.root}"')
+        payload = json.dumps(
+            {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": {"command": "npm publish"},
+            }
+        )
+        proc = subprocess.run(
+            ["python3", str(POLICY), "hook", "pre", "--project", str(self.root)],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "ask", "模型挂了也要保持 ask")
+        self.assertIn("decision", proc.stderr)
 
 
 if __name__ == "__main__":

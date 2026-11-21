@@ -26,6 +26,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 try:
@@ -37,6 +38,13 @@ except ModuleNotFoundError:  # Python < 3.11
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 PRESETS_DIR = PLUGIN_ROOT / "presets"
 POLICY_NAME = "agent-policy.toml"
+
+# 同目录模块（decision.py）用普通 import 引入；脚本方式运行与被测试 import 两种场景都能找到
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+import decision  # noqa: E402 - 必须在 sys.path 调整之后
 
 EVENT_MAP = {"PreToolUse": "pre", "PostToolUse": "post", "Stop": "stop"}
 VALID_EVENTS = {"pre", "post", "stop"}
@@ -61,13 +69,19 @@ def _read_toml(path: Path) -> dict:
 
 def load_policy(root: Path) -> tuple[list[dict], dict, list[str]]:
     """返回 (rules, defaults, errors)。项目规则按 id 覆盖同名预设规则。"""
+    rules, defaults, _raw, errors = load_policy_full(root)
+    return rules, defaults, errors
+
+
+def load_policy_full(root: Path) -> tuple[list[dict], dict, dict, list[str]]:
+    """返回 (rules, defaults, 原始 TOML 文档, errors)。"""
     path = root / POLICY_NAME
     if not path.exists():
-        return [], {}, [f"未找到 {path}"]
+        return [], {}, {}, [f"未找到 {path}"]
     try:
         data = _read_toml(path)
     except Exception as e:  # noqa: BLE001 - 配置错误需要原样报告
-        return [], {}, [f"{path} 解析失败：{e}"]
+        return [], {}, {}, [f"{path} 解析失败：{e}"]
 
     rules: list[dict] = []
     errors: list[str] = []
@@ -87,7 +101,7 @@ def load_policy(root: Path) -> tuple[list[dict], dict, list[str]]:
             continue
         merged[rid] = rule  # 后出现的项目规则覆盖预设
     active = [r for r in merged.values() if r.get("enabled", True)]
-    return active, data.get("defaults", {}), errors
+    return active, data.get("defaults", {}), data, errors
 
 
 # ---------- 匹配 ----------
@@ -134,6 +148,8 @@ def context_from_input(data: dict) -> dict:
         "server": mcp_server(tool),
         "path": path,
         "command": tool_input.get("command", "") or "",
+        "tool_input": tool_input,
+        "transcript": data.get("transcript_path", "") or "",
     }
 
 
@@ -217,6 +233,74 @@ def run_rules(rules: list[dict], ctx: dict, root: Path) -> list[tuple[dict, bool
     return results
 
 
+# ---------- 决策层（模型） ----------
+
+
+def apply_decision_layer(
+    action: str | None,
+    reason: str,
+    ctx: dict,
+    raw_policy: dict,
+    root: Path,
+) -> tuple[str | None, str]:
+    """规则判 ask 时，把"要不要真的打断用户"交给模型。
+
+    - 只在规则判 ask 时才问（日常调用零开销）；
+    - deny 权始终在规则层，模型只能保持 ask 或升级为 deny；
+    - 模型说 skip（规则误报）默认也不采纳，需要显式开 downgrade；
+    - 任何失败都保持原判定（fail-open），但把失败写进 stderr 与决策日志。
+    """
+    if action != "ask":
+        return action, reason
+
+    cfg, errors, warnings = decision.load_config(raw_policy or {}, root)
+    for e in errors:
+        sys.stderr.write(f"[agent-policy][decision] {e}\n")
+    for w in warnings:
+        sys.stderr.write(f"[agent-policy][decision] {w}\n")
+    if not cfg.enabled:
+        return action, reason
+
+    request = decision.last_user_request(ctx.get("transcript", ""))
+    verdict = decision.ask_model(
+        cfg, ctx.get("tool", ""), ctx.get("tool_input", {}), reason, request
+    )
+
+    record = {
+        "ts": time.time(),
+        "tool": ctx.get("tool", ""),
+        "server": ctx.get("server", ""),
+        "rule_reason": reason,
+        "model": verdict.model,
+        "verdict": verdict.verdict,
+        "model_reason": verdict.reason,
+        "latency_ms": verdict.latency_ms,
+        "error": verdict.error,
+        "downgrade_enabled": cfg.downgrade,
+    }
+    decision.append_log(cfg, record)
+
+    if verdict.error:
+        sys.stderr.write(f"[agent-policy][decision] 模型不可用（{verdict.error}），保持原判定\n")
+        return action, reason
+
+    if verdict.verdict == decision.VERDICT_NONE:
+        sys.stderr.write(
+            f"[agent-policy][decision] 模型没给出可用结论（{verdict.reason}），保持原判定\n"
+        )
+        return action, reason
+
+    if verdict.verdict == decision.VERDICT_DENY:
+        return "deny", f"{reason}（模型判定更危险：{verdict.reason}）"
+    if verdict.verdict == decision.VERDICT_SKIP and cfg.downgrade:
+        return None, reason  # 降级为放行：不再打断用户
+    if verdict.verdict == decision.VERDICT_SKIP:
+        sys.stderr.write(
+            "[agent-policy][decision] 模型认为规则误报，但 downgrade 未开启，保持 ask\n"
+        )
+    return action, reason
+
+
 # ---------- hook 入口 ----------
 
 
@@ -241,7 +325,7 @@ def cmd_hook(args) -> int:
         data = json.load(sys.stdin)
     except json.JSONDecodeError:
         data = {}
-    rules, defaults, errors = load_policy(root)
+    rules, defaults, raw_policy, errors = load_policy_full(root)
     on_error = defaults.get("on_error", "open")
     if errors:
         for e in errors:
@@ -254,6 +338,7 @@ def cmd_hook(args) -> int:
 
     if event == "pre":
         action, reason = decide(rules, ctx, root)
+        action, reason = apply_decision_layer(action, reason, ctx, raw_policy, root)
         if action in ("deny", "ask"):
             _emit_pre(action, reason)
         return 0
@@ -286,7 +371,7 @@ def validate(root: Path, strict: bool) -> int:
     if not path.exists():
         print(f"❌ 未找到 {path}")
         return 1
-    rules, _, errors = load_policy(root)
+    rules, _defaults, raw_policy, errors = load_policy_full(root)
     problems = list(errors)
     seen: set[str] = set()
     for rule in rules:
@@ -309,6 +394,17 @@ def validate(root: Path, strict: bool) -> int:
             problems.append(f"{rid}: action=run 需要 then.run")
         if action in ("deny", "ask") and strict and not rule.get("test"):
             problems.append(f"{rid}: 硬规则缺少 test 夹具（--strict）")
+
+    # [decision] 段只校验静态字段：凭据/端点来自环境，缺了不该让 CI 失败
+    if raw_policy.get("decision"):
+        cfg, d_errors, _warnings = decision.load_config(raw_policy, root)
+        problems.extend(d_errors)
+        if cfg.enabled and not cfg.model:
+            problems.append("[decision]: enabled=true 时必须给 model")
+        if cfg.enabled and cfg.timeout > 10:
+            problems.append(
+                f"[decision]: timeout={cfg.timeout:g}s 偏大（钩子自身超时 10s，会来不及 fail-open）"
+            )
 
     if problems:
         for p in problems:

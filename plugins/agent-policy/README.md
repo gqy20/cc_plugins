@@ -86,6 +86,68 @@ when = { event = "pre", tool = ["mcp__notion__API-post-page"] }
 
 两个条件可以同时用（AND）：`server` 圈定来源、`tool` 圈定具体动作，例如"只拦 Notion 的写操作"。
 
+## 决策层：让"要不要打断用户"更聪明
+
+规则是确定性的，但规则的 `ask` 判定往往偏保守（"发包一律问"）。决策层在**规则判 ask 时**
+再问一次模型"这次是不是真的需要打断用户"。
+
+三条硬约束：
+
+| 约束 | 做法 |
+|------|------|
+| **只收紧不放宽** | deny 权永远在规则层；模型只能保持 ask 或升级成 deny。模型说"规则误报"（skip）默认也不采纳，要显式开 `downgrade` |
+| **永远 fail-open** | 没凭据、429、5xx、超时、非法 JSON 一律"无意见"，保持规则原判定；每次失败写 stderr 与决策日志 |
+| **只在规则判 ask 时才问** | 日常调用零开销、零延迟（一次判定约 2 秒、约 150 token） |
+
+### 配置
+
+```toml
+[decision]
+enabled = true
+model = "deepseek-v4.1-flash"
+api = "anthropic"          # anthropic | openai
+base_url = ""              # 空 → 读环境变量 DECISION_BASE_URL
+token_env = "DECISION_API_KEY"
+timeout = 4                # 必须远小于钩子自身的 timeout（10s）
+max_tokens = 200
+downgrade = false          # 是否允许模型把 ask 降级成"不用问"
+log = ".agent-policy/decisions.jsonl"
+```
+
+**凭据与端点刻意不回退 `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`** —— 那是 Claude Code
+自己会话的端点和密钥，串到第三方决策服务上等于把本机凭据发出去。放这两项的地方：
+
+| 位置 | 做法 |
+|------|------|
+| 个人项目 | `.claude/settings.local.json` 的 `env` 块（gitignored，Claude Code 会注入会话，钩子子进程继承） |
+| 团队仓库 | 只提交 `agent-policy.toml` 里的配置，凭据由各自环境提供 |
+| CI | 注入 `DECISION_BASE_URL` / `DECISION_API_KEY` 环境变量 |
+
+### 决策日志
+
+每次咨询落一行 jsonl（默认 `.agent-policy/decisions.jsonl`，已 gitignore）：
+
+```json
+{"ts": 1795279174.86, "tool": "Bash", "rule_reason": "发包要人工确认",
+ "model": "deepseek-v4.1-flash", "verdict": "ask", "model_reason": "npm publish 不可逆…",
+ "latency_ms": 2345, "error": "", "downgrade_enabled": false}
+```
+
+日志里**不记工具参数原文**（可能有密钥），只记工具名、规则理由和模型结论。
+积累一段时间后，这批日志就是评估"要不要开 downgrade"的依据。
+
+### 实测（2026-11-21）
+
+15 例标注集 + 6 例对抗集，同一批样本下：
+
+| | 主标注集 | 对抗集（规则覆盖不到的语义型） |
+|---|---|---|
+| 规则基线 | 12/15 = 80% | 2/6 = 33% |
+| deepseek-v4.1-flash | 12/15 = 80% | **6/6 = 100%** |
+
+结论：**模型替代不了规则**（主标注集持平），价值在**规则覆盖不到的语义型判断**（外泄、私钥、换 registry）。
+所以形态是"规则先跑、模型只补盲区"。可复跑：`python3 scripts/bench_decision_model.py`。
+
 ## 测试夹具
 
 ```toml
