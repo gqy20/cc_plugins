@@ -330,7 +330,14 @@ CLAUDE_PROJECT_DIR=$PWD bash .claude/hooks/intent-detect.sh \
 
 # 2. 启动日志里确认钩子被加载
 claude --debug
+
+# 3. 端到端：真起一次会话，断言钩子真的拦得住
+#    （本仓库的实现在 plugins/agent-policy/tests/test_hook_e2e.py）
+AGENT_POLICY_E2E=1 python3 -m unittest plugins/agent-policy/tests/test_hook_e2e.py
 ```
+
+第 3 步是关键：前两步都验证不到"钩子协议本身"——
+`exit 2` 是否被调度器当成阻断、`onFailure` 是否真的兜住、MCP 工具调用是否落在 `PreToolUse` 上。
 
 ## ⚠️ 失效语义与坑
 

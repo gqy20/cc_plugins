@@ -95,20 +95,19 @@ Agent 定义工作流并调用技能与 MCP；Skill 是可复用能力模块；C
 
 以 evolutionary-biology-expert 为例：`search-term-optimization` 生成检索词 → article-mcp `search_literature` 检文献 → `academic-literature-analysis` 深读 → `six-dimensions-analysis` 六维分析 → `data-integration-formatting` 整合 → sequentialthinking 结构化推理。
 
-## Error Playbook Hook
+## 事件层：策略即代码（agent-policy 插件）
 
-`.claude/settings.json` + `.claude/hooks/err-catcher.py`：PostToolUse 捕获 Bash 输出，按模式推断 domain（tool/network/config）与 severity（blocker/major/minor），记录到 `docs/error-playbook/`。
+生效中的事件层只有 `plugins/agent-policy`：`PreToolUse` / `PostToolUse` / `Stop` 三个钩子
+统一指向 `scripts/policy.py`，按项目根 `agent-policy.toml` 判定 deny / ask / allow / run；
+两个工具类钩子都设 `onFailure: "block"`——钩子进程挂掉即阻断（fail-closed），不悄悄放行。
 
-| 模式 | Domain | Severity | ID |
-|------|--------|----------|-----|
-| `FAILED`, `AssertionError` | tool | major | TEST-FAIL |
-| `ImportError`, `ModuleNotFoundError` | tool | blocker | IMPORT |
-| `Connection refused`, `ECONNREFUSED` | network | blocker | NET-REFUSED |
-| `timeout`, `ETIMEDOUT` | network | major | TIMEOUT |
-| `Permission denied` | config | blocker | PERMISSION |
-| `merge.*conflict` | config | major | GIT-MERGE |
+```bash
+python3 plugins/agent-policy/scripts/policy.py list|check --strict|test
+```
 
-hook 脚本里的 `cwd` 需指向当前项目路径。
+`.claude/hooks/` 的 18 个脚本是**可移植参考库，本仓库不注册**。其中 `err-catcher.py`
+把 Bash 错误按模式分类成 Error Playbook（模式 → domain / severity / ID，映射表见脚本里的
+`ERROR_PATTERNS`），**需手动注册**才会写 `docs/error-playbook/`。
 
 ## MCP 依赖
 

@@ -18,3 +18,26 @@ expect = "match"
 [[rule.test]]
 input = { hook_event_name = "PostToolUse", tool_name = "Edit", tool_input = { file_path = "README.md" } }
 expect = "pass"
+
+[[rule]]
+id = "ask-on-mcp-write"
+description = "MCP 写操作（Notion 建页/改页/删除）先要人工确认"
+severity = "major"
+when = { event = "pre", server = ["notion", "plugin_Notion_notion"], tool = ["mcp__*post-page", "mcp__*patch-page", "mcp__*patch-block-children", "mcp__*update-a-*", "mcp__*create-pages", "mcp__*update-page", "mcp__*delete-pages", "mcp__*create-comment"] }
+then = { action = "ask", reason = "MCP 写操作会改动外部系统，请确认", fail = "closed" }
+
+[[rule.test]]
+input = { hook_event_name = "PreToolUse", tool_name = "mcp__notion__API-post-page", tool_input = {} }
+expect = "ask"
+
+[[rule.test]]
+input = { hook_event_name = "PreToolUse", tool_name = "mcp__plugin_Notion_notion__notion-create-pages", tool_input = {} }
+expect = "ask"
+
+[[rule.test]]
+input = { hook_event_name = "PreToolUse", tool_name = "mcp__notion__API-post-search", tool_input = {} }
+expect = "pass"
+
+[[rule.test]]
+input = { hook_event_name = "PreToolUse", tool_name = "mcp__article_mcp__search_literature", tool_input = {} }
+expect = "pass"

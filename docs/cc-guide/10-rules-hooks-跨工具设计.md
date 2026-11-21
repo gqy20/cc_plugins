@@ -85,6 +85,9 @@ LangGraph 恢复时节点会**从头重跑**，`interrupt()` 之前的副作用�
 本章的两条核心契约在真实会话中验证过：`PreToolUse` 返回 `deny` 会让模型放弃调用并复述原因；
 `PostToolUse` 的 `command` 钩子按预期执行。验证方式见 [09 章](09-hooks-参考实现.md#验证注册是否生效)。
 
+这层验证已固化成可复跑的端到端测试：`plugins/agent-policy/tests/test_hook_e2e.py`
+真起一次 headless 会话，断言 deny 决策生效、钩子崩溃时 `onFailure: "block"` 兜住、MCP 调用可被规则命中。
+
 ## ✅ 选型决策表
 
 | 约束类型 | 放哪层 | 例子 |
@@ -101,6 +104,8 @@ LangGraph 恢复时节点会**从头重跑**，`interrupt()` 之前的副作用�
 - **判定**：`plugins/agent-policy/` 的 pre 规则（deny / ask）；
 - **动作后**：agent-policy 的 post `run` 规则；更复杂的副作用走 `.claude/hooks/` 参考库；
 - **硬规则治理**：`policy.py check --strict` 要求每条 deny/ask 都有测试夹具；
+- **失效兜底**：`PreToolUse` / `PostToolUse` 两个钩子都设 `onFailure: "block"`——
+  钩子进程起不来或超时时按阻断处理，而不是默认放行（`Stop` 上该字段无效）；
 - **跨工具**：先写 `AGENTS.md` 承载软规则，再按上表映射确定性层。
 
 一条经验：**先写规则，再问“违反后果是什么”**。后果是事故，就下沉到准入或事件层；

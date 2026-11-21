@@ -44,9 +44,11 @@ VALID_ACTIONS = {"deny", "ask", "allow", "run"}
 VALID_BUILTINS = {"outside_workspace"}
 ACTION_LEVEL = {"allow": 1, "ask": 2, "deny": 3}
 PATH_KEYS = ("file_path", "path", "notebook_path", "target_file")
+MCP_PREFIX = "mcp__"
 
 
 # ---------- 策略加载 ----------
+
 
 def project_root(explicit: str | None = None) -> Path:
     return Path(explicit or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()).resolve()
@@ -90,6 +92,7 @@ def load_policy(root: Path) -> tuple[list[dict], dict, list[str]]:
 
 # ---------- 匹配 ----------
 
+
 def _as_list(value) -> list:
     if value is None:
         return []
@@ -108,12 +111,27 @@ def is_outside(path: str, root: Path) -> bool:
         return True
 
 
+def mcp_server(tool_name: str) -> str:
+    """从 MCP 工具名里取 server 名。
+
+    MCP 工具的命名是 mcp__<server>__<tool>，例如 mcp__notion__API-post-page；
+    插件提供的 server 名字会被消毒成 mcp__plugin_Notion_notion__notion-create-page。
+    不是 MCP 工具时返回空串。
+    """
+    if not tool_name.startswith(MCP_PREFIX):
+        return ""
+    parts = tool_name.split("__", 2)
+    return parts[1] if len(parts) >= 3 else ""
+
+
 def context_from_input(data: dict) -> dict:
     tool_input = data.get("tool_input") or {}
     path = next((tool_input[k] for k in PATH_KEYS if tool_input.get(k)), None)
+    tool = data.get("tool_name", "")
     return {
         "event": EVENT_MAP.get(data.get("hook_event_name", ""), ""),
-        "tool": data.get("tool_name", ""),
+        "tool": tool,
+        "server": mcp_server(tool),
         "path": path,
         "command": tool_input.get("command", "") or "",
     }
@@ -134,6 +152,8 @@ def matches(rule: dict, ctx: dict, root: Path) -> bool:
     if rule_event(rule) != ctx["event"]:
         return False
     if when.get("tool") and not _glob_any(ctx["tool"], when["tool"]):
+        return False
+    if when.get("server") and not _glob_any(ctx.get("server", ""), when["server"]):
         return False
     if when.get("command"):
         if not any(re.search(p, ctx["command"]) for p in _as_list(when["command"])):
@@ -199,14 +219,20 @@ def run_rules(rules: list[dict], ctx: dict, root: Path) -> list[tuple[dict, bool
 
 # ---------- hook 入口 ----------
 
+
 def _emit_pre(action: str, reason: str) -> None:
-    print(json.dumps({
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": action,
-            "permissionDecisionReason": reason,
-        }
-    }, ensure_ascii=False))
+    print(
+        json.dumps(
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": action,
+                    "permissionDecisionReason": reason,
+                }
+            },
+            ensure_ascii=False,
+        )
+    )
 
 
 def cmd_hook(args) -> int:
@@ -253,6 +279,7 @@ def cmd_hook(args) -> int:
 
 
 # ---------- 校验 / 测试 / 列表 ----------
+
 
 def validate(root: Path, strict: bool) -> int:
     path = root / POLICY_NAME
@@ -331,7 +358,9 @@ def cmd_list(root: Path) -> int:
     print(f"{'ID':<28} {'EVENT':<6} {'ACTION':<6} TOOL")
     for rule in rules:
         when = rule.get("when", {})
-        print(f"{rule.get('id', '?'):<28} {rule_event(rule):<6} {rule_action(rule):<6} {when.get('tool', '*')}")
+        print(
+            f"{rule.get('id', '?'):<28} {rule_event(rule):<6} {rule_action(rule):<6} {when.get('tool', '*')}"
+        )
     return 0
 
 
@@ -360,6 +389,7 @@ def cmd_init(root: Path, force: bool) -> int:
 
 
 # ---------- CLI ----------
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="agent-policy")

@@ -80,15 +80,52 @@ repos:
         stages: [pre-commit]
 
   # === Python Linting (from cc_plugins) ===
+  # 只管插件自身的代码：历史脚本（.claude/hooks/、scripts/）沿用各自风格，
+  # 全仓重排会淹没真实改动。
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.14.10
     hooks:
       - id: ruff
         args: [--fix, --exit-non-zero-on-fix]
-        files: \.py$
+        files: ^plugins/agent-policy/.*\.py$
         stages: [pre-commit]
       - id: ruff-format
-        files: \.py$
+        files: ^plugins/agent-policy/.*\.py$
+        stages: [pre-commit]
+
+  # === Policy & Rules (验证层：本地提交前就拦住，别等 CI) ===
+  - repo: local
+    hooks:
+      - id: policy-check
+        name: 策略文件校验（agent-policy）
+        entry: python3 plugins/agent-policy/scripts/policy.py check --strict
+        language: system
+        pass_filenames: false
+        files: '^(agent-policy\.toml|plugins/agent-policy/(presets|scripts)/)'
+        stages: [pre-commit]
+
+      - id: policy-test
+        name: 策略夹具（agent-policy）
+        entry: python3 plugins/agent-policy/scripts/policy.py test
+        language: system
+        pass_filenames: false
+        files: '^(agent-policy\.toml|plugins/agent-policy/(presets|scripts)/)'
+        stages: [pre-commit]
+
+      - id: policy-engine-test
+        name: 策略引擎单测（agent-policy）
+        entry: python3 -m unittest discover -s plugins/agent-policy/tests
+        language: system
+        pass_filenames: false
+        files: '^(agent-policy\.toml|plugins/agent-policy/(scripts|tests|presets)/)'
+        stages: [pre-commit]
+
+      - id: check-rules
+        name: 路径规则 frontmatter 校验
+        entry: uv run --with pyyaml python scripts/check_rules.py
+        language: system
+        pass_filenames: false
+        files: '^\.claude/rules/.*\.md$'
         stages: [pre-commit]
 
   # === GitHub Actions (from cc_plugins) ===
