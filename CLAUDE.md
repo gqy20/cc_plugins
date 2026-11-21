@@ -115,7 +115,7 @@ hook 脚本里的 `cwd` 需指向当前项目路径。
 研究插件在各自 `.mcp.json` 声明依赖，启用插件即可拉起；也可手动安装：
 
 ```bash
-claude mcp add article-mcp uvx article-mcp server
+claude mcp add article_mcp uvx article-mcp==0.2.3 server
 claude mcp add sequentialthinking npx -y @modelcontextprotocol/server-sequential-thinking@latest
 ```
 

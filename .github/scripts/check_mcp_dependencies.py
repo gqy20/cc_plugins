@@ -79,9 +79,9 @@ def check_mcp_server_requirements(plugin_name: str, servers: Dict) -> List[str]:
 
     # 定义常见MCP服务器的依赖要求
     common_servers = {
-        "article-mcp": {
+        "article_mcp": {
             "description": "学术文献检索",
-            "install_command": "claude mcp add article-mcp uvx article-mcp server",
+            "install_command": "claude mcp add article_mcp uvx article-mcp==0.2.3 server",
             "env_vars": [],
         },
         "sequentialthinking": {
@@ -206,7 +206,7 @@ def generate_mcp_installation_guide(results: List[Dict]) -> str:
     guide.append("")
 
     server_commands = {
-        "article-mcp": "claude mcp add article-mcp uvx article-mcp server",
+        "article_mcp": "claude mcp add article_mcp uvx article-mcp==0.2.3 server",
         "sequentialthinking": "claude mcp add sequentialthinking npx -y @modelcontextprotocol/server-sequential-thinking@latest",
         "mediawiki-mcp-server": "claude mcp add mediawiki-mcp-server npx @professional-wiki/mediawiki-mcp-server@latest",
         "playwright": "claude mcp add playwright npx @playwright/mcp@latest --browser chrome --headless",

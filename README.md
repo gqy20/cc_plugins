@@ -56,7 +56,7 @@ curl -fsSL https://claude.ai/install.sh | sh
 
 ```bash
 # 学术文献检索 (研究插件必需)
-claude mcp add article-mcp uvx article-mcp server
+claude mcp add article_mcp uvx article-mcp==0.2.3 server
 
 # 结构化思考分析 (研究插件必需)
 claude mcp add sequentialthinking npx -y @modelcontextprotocol/server-sequential-thinking@latest

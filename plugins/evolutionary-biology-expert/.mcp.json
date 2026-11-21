@@ -1,9 +1,9 @@
 {
   "mcpServers": {
-    "article-mcp": {
+    "article_mcp": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["article-mcp==0.1.8", "server"]
+      "args": ["article-mcp==0.2.3", "server"]
     },
     "sequentialthinking": {
       "type": "stdio",
