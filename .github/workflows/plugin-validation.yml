@@ -48,10 +48,10 @@ jobs:
 
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7.0.1
 
             - name: Setup Node.js
-              uses: actions/setup-node@v4
+              uses: actions/setup-node@v7.1.0
               with:
                   node-version: "18"
 
@@ -325,10 +325,10 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7.0.1
 
             - name: Setup Python
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7.1.0
               with:
                   python-version: "3.12"
 
@@ -357,10 +357,10 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7.0.1
 
             - name: Setup Python
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7.1.0
               with:
                   python-version: "3.12"
 
@@ -386,10 +386,10 @@ jobs:
 
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7.0.1
 
             - name: Setup Node.js
-              uses: actions/setup-node@v4
+              uses: actions/setup-node@v7.1.0
               with:
                   node-version: "18"
 
