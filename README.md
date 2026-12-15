@@ -3,6 +3,8 @@
 专业的专家顾问插件集合，为科学研究提供领域专家分析，以及实用的开发工具。
 同时它是一套 **Claude Code 扩展工程参考**：文档、hooks 参考实现与策略引擎可被其他项目直接复用。
 
+[查看 Claude Code 插件与 Hook 示例](https://home.gqy20.top/projects/cc_plugins/) · [gqy20 的主页](https://home.gqy20.top/)
+
 > 📖 **Claude Code 使用指南**：[`docs/cc-guide/`](./docs/cc-guide/README.md) —— 9 章实操文档，
 > 结论全部来自**本机实测 + 二进制逆向 + 官方文档**（含 2 处已确认的官方文档过时）。
 > 覆盖扩展层选型、上下文成本、权限与沙箱、插件 manifest 规范、快捷键、启动失败诊断。
